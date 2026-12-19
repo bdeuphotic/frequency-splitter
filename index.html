@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Frequency Splitter</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #1e1e1e;
+    color: #e0e0e0;
+    margin: 0;
+    padding: 24px;
+    min-height: 100vh;
+  }
+  h1 { font-size: 1.4rem; margin: 0 0 16px 0; font-weight: 500; }
+  #controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 20px;
+  }
+  button, input[type="file"] {
+    background: #2d2d2d;
+    color: #e0e0e0;
+    border: 1px solid #555;
+    border-radius: 4px;
+    padding: 8px 14px;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  button:hover:not(:disabled), input[type="file"]:hover {
+    background: #3a3a3a;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  #play-btn { min-width: 70px; }
+  #stop-btn { min-width: 70px; }
+  #mode-btn { min-width: 120px; }
+  #mode-btn.active {
+    border-color: #ffeb3b;
+    color: #ffeb3b;
+    background: #3a3a00;
+  }
+  #speech-preset-btn { min-width: 110px; }
+  #mic-btn { min-width: 80px; }
+  #mic-btn.active {
+    border-color: #4fc3f7;
+    color: #4fc3f7;
+    background: #002e3e;
+  }
+  label { font-size: 0.95rem; color: #bbb; }
+  #splits {
+    vertical-align: middle;
+    margin: 0 8px;
+    width: 140px;
+  }
+  #splits-label { display: inline-block; min-width: 22px; text-align: center; color: #fff; font-weight: 600; }
+  #status {
+    font-size: 0.85rem;
+    color: #999;
+    margin-left: auto;
+  }
+  #bar-outer {
+    position: relative;
+    width: 100%;
+    height: 130px;
+    background: #2a2a2a;
+    border: 2px solid #555;
+    border-radius: 6px;
+    overflow: hidden;
+    user-select: none;
+  }
+  #spectrum {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .band {
+    position: absolute;
+    top: 10px;
+    height: 90px;
+    border-right: 1px solid rgba(0,0,0,0.35);
+    cursor: pointer;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: 6px;
+    color: rgba(255,255,255,0.75);
+    font-size: 11px;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.6);
+    transition: filter 0.1s, opacity 0.15s;
+    overflow: hidden;
+  }
+  .band:hover {
+    filter: brightness(1.15);
+  }
+  .band.muted {
+    background: #555 !important;
+    color: #888 !important;
+    opacity: 0.6;
+  }
+  .band::after {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(0,0,0,0.15) 100%);
+    pointer-events: none;
+  }
+  .handle {
+    position: absolute;
+    top: 0;
+    height: 130px;
+    width: 2px;
+    background: rgba(255,255,255,0.65);
+    cursor: ew-resize;
+    transform: translateX(-50%);
+    z-index: 10;
+  }
+  .handle:hover, .handle.dragging {
+    background: #ffeb3b;
+    width: 3px;
+  }
+  .handle::after {
+    content: '';
+    position: absolute;
+    bottom: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    border-left: 8px solid transparent;
+    border-right: 8px solid transparent;
+    border-top: 12px solid rgba(255,255,255,0.9);
+    pointer-events: none;
+  }
+  .handle:hover::after, .handle.dragging::after {
+    border-top-color: #ffeb3b;
+  }
+  .freq-label {
+    position: absolute;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    color: #ffeb3b;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .handle:hover .freq-label, .handle.dragging .freq-label {
+    opacity: 1;
+  }
+  #info {
+    margin-top: 12px;
+    font-size: 0.85rem;
+    color: #888;
+  }
+  #info span { margin-right: 16px; }
+</style>
+</head>
+<body>
+  <h1>Frequency Splitter</h1>
+  <div id="controls">
+    <input type="file" id="file-input" accept="audio/*">
+    <button id="mic-btn">Use Mic</button>
+    <button id="play-btn" disabled>Play</button>
+    <button id="stop-btn" disabled>Stop</button>
+    <button id="mode-btn">Mode: File</button>
+    <button id="speech-preset-btn">Speech Preset</button>
+    <label>Splits: <input type="range" id="splits" min="1" max="20" value="3"></label>
+    <span id="splits-label">3</span>
+    <span id="status">No file loaded</span>
+  </div>
+
+  <div id="bar-outer">
+    <canvas id="spectrum"></canvas>
+  </div>
+
+  <div id="info">
+    <span><strong>Click a band</strong> to mute/unmute it.</span>
+    <span><strong>Drag a triangle handle</strong> to change the split frequency.</span>
+    <span><strong>Splits slider</strong> sets the number of bands (1 split = 2 bands, up to 20 splits = 21 bands).</span>
+    <span><strong>Mode</strong> cycles through File, Band Sines (one sine per band peak), and Global Sines (top peaks across the spectrum).</span>
+    <span><strong>Speech Preset</strong> sets splits to formant-friendly bands and enables Band Sines mode.</span>
+    <span><strong>Use Mic</strong> lets you use your microphone as the audio source instead of a file.</span>
+  </div>
+
+<script>
+(() => {
+  const MIN_FREQ = 20;
+  const MAX_FREQ = 20000;
+  const LOG_MIN = Math.log10(MIN_FREQ);
+  const LOG_MAX = Math.log10(MAX_FREQ);
+  const LOG_RANGE = LOG_MAX - LOG_MIN;
+  const FFT_SIZE = 2048;
+
+  // Formant/harmonic-friendly split points for sinewave speech.
+  // 20 splits with most boundaries packed into the formant zone (~250 Hz – 4 kHz).
+  const SPEECH_SPLITS = 20;
+  const SPEECH_PRESET = [MIN_FREQ, 80, 160, 250, 340, 430, 520, 620, 730, 850, 1000, 1200, 1450, 1750, 2100, 2500, 3000, 3600, 4300, 5200, 6500, MAX_FREQ];
+
+  let audioCtx = null;
+  let buffer = null;
+  let sourceNode = null;
+  let analyser = null;
+  let isPlaying = false;
+  let sineMode = false;
+  let globalSineMode = false;
+  let playbackOffset = 0;
+  let playbackStartTime = 0;
+  let dragIndex = -1;
+  let dragStartX = 0;
+  let lastPeaks = null;
+  let spectrumData = null;
+  let micStream = null;
+  let micSource = null;
+  let useMic = false;
+  let sineBus = null;
+  let sineCompressor = null;
+
+  const bands = []; // { low, high, filter, gain, muted, hue, osc, el }
+
+  const fileInput = document.getElementById('file-input');
+  const playBtn = document.getElementById('play-btn');
+  const stopBtn = document.getElementById('stop-btn');
+  const modeBtn = document.getElementById('mode-btn');
+  const speechPresetBtn = document.getElementById('speech-preset-btn');
+  const micBtn = document.getElementById('mic-btn');
+  const splitsInput = document.getElementById('splits');
+  const splitsLabel = document.getElementById('splits-label');
+  const statusEl = document.getElementById('status');
+  const barOuter = document.getElementById('bar-outer');
+  const canvas = document.getElementById('spectrum');
+  const ctx = canvas.getContext('2d');
+
+  function initAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+
+  function freqToX(freq, width) {
+    const t = (Math.log10(freq) - LOG_MIN) / LOG_RANGE;
+    return Math.max(0, Math.min(width, t * width));
+  }
+
+  function xToFreq(x, width) {
+    const t = Math.max(0, Math.min(1, x / width));
+    return MIN_FREQ * Math.pow(10, t * LOG_RANGE);
+  }
+
+  function formatHz(hz) {
+    if (hz >= 1000) return (hz / 1000).toFixed(1) + ' kHz';
+    return Math.round(hz) + ' Hz';
+  }
+
+  function stopActiveSound(preserveOffset = false) {
+    if (sourceNode) {
+      if (preserveOffset && !useMic) {
+        const elapsed = audioCtx.currentTime - playbackStartTime;
+        playbackOffset = buffer ? Math.min(buffer.duration, playbackOffset + elapsed) : playbackOffset;
+      }
+      try { sourceNode.stop(); } catch (e) {}
+      try { sourceNode.disconnect(); } catch (e) {}
+      sourceNode = null;
+    }
+    if (micSource) {
+      try { micSource.disconnect(); } catch (e) {}
+      micSource = null;
+    }
+    if (micStream) {
+      micStream.getTracks().forEach(t => t.stop());
+      micStream = null;
+    }
+    for (const b of bands) {
+      if (b.osc) {
+        try { b.osc.stop(); } catch (e) {}
+        try { b.osc.disconnect(); } catch (e) {}
+        b.osc = null;
+      }
+    }
+    if (!preserveOffset) playbackOffset = 0;
+    isPlaying = false;
+    playBtn.textContent = 'Play';
+    playBtn.disabled = !(buffer || useMic);
+    stopBtn.disabled = true;
+  }
+
+  function createFilterForBand(low, high, isFirst, isLast) {
+    const filter = audioCtx.createBiquadFilter();
+    if (isFirst) {
+      filter.type = 'lowpass';
+      filter.frequency.value = high;
+      filter.Q.value = 0.707;
+    } else if (isLast) {
+      filter.type = 'highpass';
+      filter.frequency.value = low;
+      filter.Q.value = 0.707;
+    } else {
+      const center = Math.sqrt(low * high);
+      const bw = high - low;
+      filter.type = 'bandpass';
+      filter.frequency.value = center;
+      filter.Q.value = Math.max(0.1, center / bw);
+    }
+    return filter;
+  }
+
+  function updateBandFilters() {
+    const n = bands.length;
+    for (let i = 0; i < n; i++) {
+      const b = bands[i];
+      const isFirst = i === 0;
+      const isLast = i === n - 1;
+      if (isFirst) {
+        b.filter.frequency.setTargetAtTime(b.high, audioCtx.currentTime, 0.02);
+      } else if (isLast) {
+        b.filter.frequency.setTargetAtTime(b.low, audioCtx.currentTime, 0.02);
+      } else {
+        const center = Math.sqrt(b.low * b.high);
+        const bw = b.high - b.low;
+        b.filter.frequency.setTargetAtTime(center, audioCtx.currentTime, 0.02);
+        b.filter.Q.setTargetAtTime(Math.max(0.1, center / bw), audioCtx.currentTime, 0.02);
+      }
+    }
+  }
+
+  function rebuildBands(splits) {
+    initAudio();
+    stopActiveSound(false);
+    playbackOffset = 0;
+
+    // Disconnect and discard old band graph.
+    for (const b of bands) {
+      try { b.gain.disconnect(); } catch (e) {}
+      try { b.sineGain.disconnect(); } catch (e) {}
+      try { b.filter.disconnect(); } catch (e) {}
+    }
+    if (sineBus) {
+      try { sineBus.disconnect(); } catch (e) {}
+      sineBus = null;
+    }
+    if (sineCompressor) {
+      try { sineCompressor.disconnect(); } catch (e) {}
+      sineCompressor = null;
+    }
+    bands.length = 0;
+
+    sineBus = audioCtx.createGain();
+    sineBus.gain.value = 0.0001;
+    sineCompressor = audioCtx.createDynamicsCompressor();
+    sineCompressor.threshold.value = -24;
+    sineCompressor.knee.value = 30;
+    sineCompressor.ratio.value = 12;
+    sineCompressor.attack.value = 0.003;
+    sineCompressor.release.value = 0.25;
+    sineBus.connect(sineCompressor);
+    sineCompressor.connect(audioCtx.destination);
+
+    const count = parseInt(splits, 10) + 1; // number of bands
+    const boundaries = [];
+    for (let i = 0; i <= count; i++) {
+      boundaries.push(MIN_FREQ * Math.pow(10, (i / count) * LOG_RANGE));
+    }
+
+    const hueStep = 360 / Math.max(count, 2);
+    for (let i = 0; i < count; i++) {
+      const low = boundaries[i];
+      const high = boundaries[i + 1];
+      const filter = createFilterForBand(low, high, i === 0, i === count - 1);
+      const gain = audioCtx.createGain();
+      gain.gain.value = 1.0;
+      const sineGain = audioCtx.createGain();
+      sineGain.gain.value = 0.0001;
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      sineGain.connect(sineBus);
+      bands.push({ low, high, filter, gain, sineGain, muted: false, hue: i * hueStep, osc: null, el: null, sineGainTarget: 0.0001 });
+    }
+
+    lastPeaks = new Float32Array(bands.length);
+    for (let i = 0; i < bands.length; i++) {
+      lastPeaks[i] = Math.sqrt(bands[i].low * bands[i].high);
+    }
+
+    renderBandUI();
+  }
+
+  function renderBandUI() {
+    // Remove existing bands and handles.
+    for (const el of Array.from(barOuter.querySelectorAll('.band, .handle'))) {
+      el.remove();
+    }
+
+    const width = barOuter.clientWidth;
+    const n = bands.length;
+
+    // Render bands.
+    for (let i = 0; i < n; i++) {
+      const b = bands[i];
+      const left = freqToX(b.low, width);
+      const right = freqToX(b.high, width);
+      const el = document.createElement('div');
+      el.className = 'band' + (b.muted ? ' muted' : '');
+      el.style.left = left + 'px';
+      el.style.width = (right - left) + 'px';
+      el.style.backgroundColor = `hsla(${b.hue}, 70%, 45%, 0.55)`;
+      el.textContent = formatHz(Math.sqrt(b.low * b.high));
+      el.title = `Band ${i + 1}: ${formatHz(b.low)} – ${formatHz(b.high)} (click to mute)`;
+      el.dataset.index = i;
+      el.addEventListener('click', () => toggleMute(i));
+      b.el = el;
+      barOuter.appendChild(el);
+    }
+
+    // Render handles between bands.
+    for (let i = 0; i < n - 1; i++) {
+      const x = freqToX(bands[i].high, width);
+      const handle = document.createElement('div');
+      handle.className = 'handle';
+      handle.style.left = x + 'px';
+      handle.dataset.index = i;
+
+      const label = document.createElement('div');
+      label.className = 'freq-label';
+      label.textContent = formatHz(bands[i].high);
+      handle.appendChild(label);
+
+      handle.addEventListener('mousedown', e => startDrag(e, i));
+      handle.addEventListener('touchstart', e => startDrag(e, i), { passive: false });
+      barOuter.appendChild(handle);
+    }
+  }
+
+  function toggleMute(index) {
+    if (!audioCtx) return;
+    const b = bands[index];
+    b.muted = !b.muted;
+    if (!sineMode) {
+      const target = b.muted ? 0.0001 : 1.0;
+      b.gain.gain.setTargetAtTime(target, audioCtx.currentTime, 0.02);
+    } else if (!globalSineMode) {
+      // Band sine mode: muting silences this band's sine.
+      const target = b.muted ? 0.0001 : Math.max(0.0001, b.sineGainTarget);
+      b.sineGain.gain.setTargetAtTime(target, audioCtx.currentTime, 0.02);
+    }
+    // In global sine mode, muting only filters the peak search; drawSpectrum handles levels.
+    renderBandUI();
+  }
+
+  function startDrag(e, index) {
+    e.preventDefault();
+    dragIndex = index;
+    dragStartX = getClientX(e);
+    const handle = barOuter.querySelector(`.handle[data-index="${index}"]`);
+    if (handle) handle.classList.add('dragging');
+  }
+
+  function getClientX(e) {
+    return e.touches && e.touches.length ? e.touches[0].clientX : e.clientX;
+  }
+
+  function onMove(e) {
+    if (dragIndex < 0 || !audioCtx) return;
+    const rect = barOuter.getBoundingClientRect();
+    const x = getClientX(e) - rect.left - barOuter.clientLeft;
+    const width = barOuter.clientWidth;
+
+    const span = bands[dragIndex + 1].high - bands[dragIndex].low;
+    const minGap = Math.max(1, span * 0.02);
+    const lowLimit = bands[dragIndex].low + minGap;
+    const highLimit = bands[dragIndex + 1].high - minGap;
+    let freq = xToFreq(x, width);
+    freq = Math.max(lowLimit, Math.min(highLimit, freq));
+
+    bands[dragIndex].high = freq;
+    bands[dragIndex + 1].low = freq;
+
+    updateBandFilters();
+    renderBandUI();
+  }
+
+  function onEnd() {
+    if (dragIndex < 0) return;
+    const handle = barOuter.querySelector(`.handle[data-index="${dragIndex}"]`);
+    if (handle) handle.classList.remove('dragging');
+    dragIndex = -1;
+  }
+
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onEnd);
+  window.addEventListener('touchmove', onMove, { passive: false });
+  window.addEventListener('touchend', onEnd);
+
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const width = barOuter.clientWidth;
+    const height = barOuter.clientHeight;
+    canvas.width = Math.max(1, width * dpr);
+    canvas.height = Math.max(1, height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function drawSpectrum() {
+    requestAnimationFrame(drawSpectrum);
+
+    const width = barOuter.clientWidth;
+    const height = barOuter.clientHeight;
+    ctx.clearRect(0, 0, width, height);
+
+    if (!analyser || !isPlaying) {
+      for (const b of bands) {
+        if (b.el) b.el.textContent = formatHz(Math.sqrt(b.low * b.high));
+      }
+      return;
+    }
+
+    if (!spectrumData || spectrumData.length !== analyser.frequencyBinCount) {
+      spectrumData = new Uint8Array(analyser.frequencyBinCount);
+    }
+    const data = spectrumData;
+    analyser.getByteFrequencyData(data);
+
+    const sampleRate = audioCtx.sampleRate;
+    const binCount = data.length;
+    const binWidth = sampleRate / 2 / binCount;
+    const nyquist = sampleRate / 2;
+
+    // Compute and display the peak frequency and RMS level in each band.
+    const peakFreqs = new Float32Array(bands.length);
+    const peakMags = new Uint8Array(bands.length);
+    const bandSqSum = new Float32Array(bands.length);
+    const bandBinCount = new Uint32Array(bands.length);
+    let bandIdx = 0;
+    for (let i = 0; i < binCount; i++) {
+      const freq = i * binWidth;
+      if (freq < MIN_FREQ || freq > Math.min(MAX_FREQ, nyquist)) continue;
+      while (bandIdx < bands.length - 1 && freq >= bands[bandIdx].high) bandIdx++;
+      const b = bands[bandIdx];
+      if (freq >= b.low && freq < b.high) {
+        const mag = data[i];
+        if (mag > peakMags[bandIdx]) {
+          peakMags[bandIdx] = mag;
+          peakFreqs[bandIdx] = freq;
+        }
+        bandSqSum[bandIdx] += mag * mag;
+        bandBinCount[bandIdx]++;
+      }
+    }
+    const threshold = 5;
+
+    if (sineMode && globalSineMode) {
+      // Global peak mode: find the top peaks across the whole spectrum, but
+      // only within frequency ranges that are not muted (the splits act as filters).
+      const candidates = [];
+      let activeBandIdx = 0;
+      for (let i = 1; i < binCount - 1; i++) {
+        const freq = i * binWidth;
+        if (freq < MIN_FREQ || freq > Math.min(MAX_FREQ, nyquist)) continue;
+        while (activeBandIdx < bands.length - 1 && freq >= bands[activeBandIdx].high) activeBandIdx++;
+        const band = bands[activeBandIdx];
+        if (band.muted || freq < band.low || freq >= band.high) continue;
+        const mag = data[i];
+        if (mag > data[i - 1] && mag >= data[i + 1] && mag > threshold) {
+          candidates.push({ freq, mag });
+        }
+      }
+      candidates.sort((a, b) => b.mag - a.mag);
+      const top = candidates.slice(0, bands.length);
+
+      const unmutedCount = bands.filter(b => !b.muted).length;
+      if (unmutedCount === 0) {
+        for (const b of bands) {
+          if (b.osc) b.sineGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
+          if (b.el) b.el.textContent = '—';
+        }
+      } else {
+        let c = 0;
+        for (let i = 0; i < bands.length; i++) {
+          const b = bands[i];
+          if (!b.osc) continue;
+          if (c >= top.length) {
+            b.sineGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.08);
+            if (b.el) b.el.textContent = '—';
+            continue;
+          }
+          const peak = top[c++];
+          b.osc.frequency.setTargetAtTime(peak.freq, audioCtx.currentTime, 0.08);
+          const level = Math.min(1.0, (peak.mag / 255) * 0.7);
+          b.sineGain.gain.setTargetAtTime(Math.max(0.0001, level), audioCtx.currentTime, 0.08);
+          if (b.el) b.el.textContent = formatHz(peak.freq);
+        }
+      }
+    } else {
+      for (let i = 0; i < bands.length; i++) {
+        if (peakMags[i] > threshold) {
+          lastPeaks[i] = peakFreqs[i];
+        }
+        const b = bands[i];
+        if (b.osc && peakMags[i] > threshold) {
+          b.osc.frequency.setTargetAtTime(peakFreqs[i], audioCtx.currentTime, 0.08);
+        }
+        if (b.el) {
+          b.el.textContent = peakMags[i] > 0 ? formatHz(peakFreqs[i]) : '—';
+        }
+        // RMS-based amplitude for sine mode, scaled to match the band's loudness.
+        const rms = bandBinCount[i] > 0 ? Math.sqrt(bandSqSum[i] / bandBinCount[i]) / 255 : 0;
+        const level = Math.min(1.0, rms * 0.7);
+        b.sineGainTarget = level;
+        if (sineMode && b.osc && !b.muted) {
+          b.sineGain.gain.setTargetAtTime(Math.max(0.0001, level), audioCtx.currentTime, 0.08);
+        }
+      }
+    }
+
+    const barTop = 10;
+    const barBottom = 100;
+    const barHeight = barBottom - barTop;
+
+    ctx.beginPath();
+    ctx.moveTo(0, barBottom);
+
+    let first = true;
+    for (let i = 0; i < binCount; i++) {
+      const freq = i * binWidth;
+      if (freq < MIN_FREQ || freq > Math.min(MAX_FREQ, nyquist)) continue;
+      const x = freqToX(freq, width);
+      const y = barBottom - (data[i] / 255) * barHeight;
+      if (first) {
+        ctx.lineTo(0, y);
+        first = false;
+      }
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(width, barBottom);
+    ctx.closePath();
+
+    const grad = ctx.createLinearGradient(0, barBottom, 0, barTop);
+    grad.addColorStop(0, 'rgba(120, 220, 255, 0.25)');
+    grad.addColorStop(1, 'rgba(120, 220, 255, 0.85)');
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+
+  function loadFile(file) {
+    initAudio();
+    stopActiveSound(false);
+    useMic = false;
+    micBtn.textContent = 'Use Mic';
+    micBtn.classList.remove('active');
+    statusEl.textContent = 'Loading… ' + file.name;
+    const reader = new FileReader();
+    reader.onload = () => {
+      audioCtx.decodeAudioData(reader.result)
+        .then(ab => {
+          buffer = ab;
+          statusEl.textContent = `${file.name} • ${buffer.duration.toFixed(1)}s • ${buffer.sampleRate} Hz`;
+          playBtn.disabled = false;
+          stopBtn.disabled = true;
+        })
+        .catch(err => {
+          statusEl.textContent = 'Could not decode audio: ' + file.name;
+          console.error(err);
+        });
+    };
+    reader.onerror = () => {
+      statusEl.textContent = 'Error reading file';
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function startFileMode(offset) {
+    sourceNode = audioCtx.createBufferSource();
+    sourceNode.buffer = buffer;
+    sourceNode.loop = false;
+    sourceNode.connect(analyser);
+    if (sineBus) sineBus.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.02);
+    for (const b of bands) {
+      sourceNode.connect(b.filter);
+      b.gain.gain.setTargetAtTime(b.muted ? 0.0001 : 1.0, audioCtx.currentTime, 0.02);
+      b.sineGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.02);
+    }
+    sourceNode.onended = () => {
+      if (isPlaying) stopActiveSound(false);
+    };
+    playbackStartTime = audioCtx.currentTime;
+    sourceNode.start(0, offset);
+    isPlaying = true;
+    playBtn.textContent = 'Playing';
+    stopBtn.disabled = false;
+  }
+
+  function startSineMode(offset) {
+    sourceNode = audioCtx.createBufferSource();
+    sourceNode.buffer = buffer;
+    sourceNode.loop = false;
+    sourceNode.connect(analyser); // analyze the original file silently
+    sourceNode.onended = () => {
+      if (isPlaying) stopActiveSound(false);
+    };
+    playbackStartTime = audioCtx.currentTime;
+    sourceNode.start(0, offset);
+    if (sineBus) sineBus.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.02);
+
+    for (let i = 0; i < bands.length; i++) {
+      const b = bands[i];
+      b.gain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.02);
+      const osc = audioCtx.createOscillator();
+      osc.type = 'sine';
+      const startFreq = lastPeaks && lastPeaks[i] > 0 ? lastPeaks[i] : Math.sqrt(b.low * b.high);
+      osc.frequency.setValueAtTime(startFreq, audioCtx.currentTime);
+      osc.connect(b.sineGain);
+      osc.start();
+      b.osc = osc;
+    }
+
+    isPlaying = true;
+    playBtn.textContent = 'Playing';
+    stopBtn.disabled = false;
+  }
+
+  function startMicPlayback() {
+    if (!micStream) {
+      requestMic().then(() => { if (useMic && !isPlaying) playAudio(); });
+      return;
+    }
+    if (!analyser) {
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = FFT_SIZE;
+      analyser.smoothingTimeConstant = 0.8;
+    }
+    micSource = audioCtx.createMediaStreamSource(micStream);
+    micSource.connect(analyser);
+    if (sineBus) sineBus.gain.setTargetAtTime(sineMode ? 1.0 : 0.0001, audioCtx.currentTime, 0.02);
+
+    if (sineMode) {
+      for (let i = 0; i < bands.length; i++) {
+        const b = bands[i];
+        b.gain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.02);
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sine';
+        const startFreq = lastPeaks && lastPeaks[i] > 0 ? lastPeaks[i] : Math.sqrt(b.low * b.high);
+        osc.frequency.setValueAtTime(startFreq, audioCtx.currentTime);
+        osc.connect(b.sineGain);
+        osc.start();
+        b.osc = osc;
+      }
+    } else {
+      for (const b of bands) {
+        micSource.connect(b.filter);
+        b.gain.gain.setTargetAtTime(b.muted ? 0.0001 : 1.0, audioCtx.currentTime, 0.02);
+        b.sineGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.02);
+      }
+    }
+
+    playbackStartTime = audioCtx.currentTime;
+    isPlaying = true;
+    playBtn.textContent = 'Playing';
+    stopBtn.disabled = false;
+  }
+
+  async function requestMic() {
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false }
+      });
+      useMic = true;
+      micBtn.textContent = 'Using Mic';
+      micBtn.classList.add('active');
+      playBtn.disabled = false;
+      statusEl.textContent = 'Microphone active';
+    } catch (err) {
+      statusEl.textContent = 'Microphone access denied or unavailable.';
+      console.error(err);
+      useMic = false;
+    }
+  }
+
+  function toggleMic() {
+    if (useMic) {
+      stopActiveSound(false);
+      useMic = false;
+      micBtn.textContent = 'Use Mic';
+      micBtn.classList.remove('active');
+      playBtn.disabled = !(buffer || useMic);
+    } else {
+      requestMic();
+    }
+  }
+
+  function playAudio() {
+    if (isPlaying || !audioCtx) return;
+    if (!analyser) {
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = FFT_SIZE;
+      analyser.smoothingTimeConstant = 0.8;
+    }
+    if (useMic) {
+      startMicPlayback();
+    } else {
+      if (!buffer) return;
+      if (playbackOffset >= buffer.duration) playbackOffset = 0;
+      if (sineMode) {
+        startSineMode(playbackOffset);
+      } else {
+        startFileMode(playbackOffset);
+      }
+    }
+  }
+
+  function setMode(mode) {
+    const wasSine = sineMode;
+    const wasGlobal = globalSineMode;
+    if (mode === 'file') { sineMode = false; globalSineMode = false; }
+    else if (mode === 'bandSine') { sineMode = true; globalSineMode = false; }
+    else if (mode === 'globalSine') { sineMode = true; globalSineMode = true; }
+    updateModeButton();
+    if (isPlaying && (wasSine !== sineMode || wasGlobal !== globalSineMode)) {
+      stopActiveSound(true);
+      playAudio();
+    }
+  }
+
+  function updateModeButton() {
+    let label = 'Mode: File';
+    if (sineMode) {
+      label = globalSineMode ? 'Mode: Global Sines' : 'Mode: Band Sines';
+    }
+    modeBtn.textContent = label;
+    modeBtn.classList.toggle('active', sineMode);
+  }
+
+  function cycleMode() {
+    if (!sineMode) setMode('bandSine');
+    else if (!globalSineMode) setMode('globalSine');
+    else setMode('file');
+  }
+
+  function applySpeechPreset() {
+    initAudio();
+    splitsInput.value = SPEECH_SPLITS;
+    splitsLabel.textContent = SPEECH_SPLITS;
+    rebuildBands(SPEECH_SPLITS);
+    for (let i = 0; i < bands.length; i++) {
+      bands[i].low = SPEECH_PRESET[i];
+      bands[i].high = SPEECH_PRESET[i + 1];
+    }
+    updateBandFilters();
+    renderBandUI();
+    setMode('bandSine');
+  }
+
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files[0];
+    if (file) loadFile(file);
+  });
+
+  playBtn.addEventListener('click', () => playAudio());
+  stopBtn.addEventListener('click', () => stopActiveSound(false));
+  modeBtn.addEventListener('click', () => cycleMode());
+  speechPresetBtn.addEventListener('click', () => applySpeechPreset());
+  micBtn.addEventListener('click', () => toggleMic());
+
+  splitsInput.addEventListener('input', () => {
+    const val = parseInt(splitsInput.value, 10);
+    splitsLabel.textContent = val;
+    rebuildBands(val);
+  });
+
+  window.addEventListener('resize', () => {
+    resizeCanvas();
+    renderBandUI();
+  });
+
+  // Initialize.
+  resizeCanvas();
+  rebuildBands(parseInt(splitsInput.value, 10));
+  requestAnimationFrame(drawSpectrum);
+})();
+</script>
+</body>
+</html>
